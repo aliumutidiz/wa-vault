@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>wa-vault</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand">wa-vault</span>
+      <nav class="mode-tabs" role="tablist">
+        <button id="tabSync" class="tab-btn active" role="tab" aria-selected="true">Sync</button>
+        <button id="tabReader" class="tab-btn" role="tab" aria-selected="false">Reader</button>
+      </nav>
+    </div>
+
+    <div class="topbar-right">
+      <div id="adbStatus" class="status-pill mono" title="ADB device status">
+        <span class="status-dot"></span>
+        <span id="adbStatusText">Checking ADB...</span>
+      </div>
+      <button id="btnInstallAdb" class="btn btn-primary hidden" title="Download official Google Android Platform Tools">Install ADB</button>
+      <button id="btnInstallFfmpeg" class="btn hidden" title="Download static ffmpeg for GPU/CPU video compaction">Install FFmpeg</button>
+      <button id="btnRefreshPreflight" class="btn btn-ghost" title="Refresh ADB, FFmpeg, and archives">
+        <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
+          <path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.8h-2.8"/>
+        </svg>
+        Refresh
+      </button>
+      <div class="archive-picker">
+        <select id="archiveSelect" aria-label="Select archive">
+          <option value="">No archive selected</option>
+        </select>
+        <button id="btnOpenArchivePath" class="btn">Open Archive</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="bannerError" class="banner hidden" role="alert">
+    <span id="bannerErrorText"></span>
+    <button id="btnDismissBanner" class="btn-link">Dismiss</button>
+  </div>
+
+  <!-- SYNC / EXTRACTOR MODE (3-Step Guided Flow) -->
+  <section id="syncView" class="workspace-view">
+    <div class="steps-grid">
+      <!-- Step 1: Phone & Database -->
+      <div class="step-card" id="stepCard1">
+        <div class="step-head">
+          <span class="step-num">1</span>
+          <span class="step-title">Get Database</span>
+          <span id="step1Badge" class="step-badge mono">Waiting</span>
+        </div>
+        <p class="step-desc">Pull only the encrypted chat database (<span class="mono">msgstore.db.crypt15</span>). Photos and videos are pulled selectively in Step 3.</p>
+        <div class="step-actions">
+          <button id="btnPullDb" class="btn btn-primary">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M8 2.5v8M4.8 7.5 8 10.7l3.2-3.2M2.5 13h11"/>
+            </svg>
+            <span id="btnPullDbText">Pull from Phone</span>
+          </button>
+        </div>
+        <details class="step-details">
+          <summary>Need help connecting your phone?</summary>
+          <ol class="help-steps">
+            <li>On Android open <strong>Settings &gt; About phone</strong> and tap <strong>Build number</strong> 7 times.</li>
+            <li>Open <strong>Developer options</strong>, enable <strong>USB debugging</strong>, and plug in via USB.</li>
+            <li>Tap <strong>Allow</strong> on the phone prompt and click <strong>Refresh</strong> above.</li>
+          </ol>
+        </details>
+        <details class="step-details">
+          <summary>Or use a local backup file</summary>
+          <input id="inputSourcePath" class="input mono full-width" type="text" placeholder="Path to msgstore.db.crypt15 or msgstore.db" autocomplete="off" spellcheck="false">
+        </details>
+      </div>
+
+      <!-- Step 2: Unlock with 64-digit key -->
+      <div class="step-card" id="stepCard2">
+        <div class="step-head">
+          <span class="step-num">2</span>
+          <span class="step-title">Unlock Backup</span>
+          <span id="step2Badge" class="step-badge mono">Locked</span>
+        </div>
+        <p class="step-desc">Paste your 64-character WhatsApp encryption key. Held in memory only — never written to disk or browser storage.</p>
+        <div class="step-actions">
+          <input id="inputHexKey" class="input mono flex-1" type="password" placeholder="64-digit hex key (spaces OK)" autocomplete="off" spellcheck="false">
+          <button id="btnToggleKeyVis" class="btn btn-ghost btn-sm" type="button" title="Show/hide key">Show</button>
+          <button id="btnInspect" class="btn btn-primary">Unlock &amp; List Chats</button>
+        </div>
+        <div id="hexKeyCount" class="wa-sub mono" style="margin-top:-2px;">0 / 64 hex chars</div>
+        <details class="step-details">
+          <summary>Where do I find my 64-digit key?</summary>
+          <ol class="help-steps">
+            <li>Open WhatsApp on Android: <strong>Settings &gt; Chats &gt; Chat backup</strong>.</li>
+            <li>Tap <strong>End-to-end encrypted backup</strong> &gt; <strong>Use 64-digit encryption key</strong>.</li>
+            <li>Copy the 64-character code and tap <strong>Back Up</strong> once so the local database updates.</li>
+          </ol>
+        </details>
+      </div>
+
+      <!-- Step 3: Archive Settings -->
+      <div class="step-card" id="stepCard3">
+        <div class="step-head">
+          <span class="step-num">3</span>
+          <span class="step-title">Archive Settings</span>
+          <span class="step-badge mono">Resumable</span>
+        </div>
+        <p class="step-desc">Media is saved in resumable 100-file checkpoints — if USB disconnects, re-syncing continues where it left off.</p>
+        <div class="step-actions">
+          <input id="inputArchiveName" class="input mono flex-1" type="text" value="whatsapp.waarchive" placeholder="chat.waarchive" autocomplete="off" spellcheck="false">
+          <button id="btnSyncSelected" class="btn btn-primary" disabled>Archive Selected</button>
+        </div>
+        <details class="step-details">
+          <summary>Size optimization &amp; advanced options</summary>
+          <div class="adv-grid">
+            <label class="checkbox-label" id="compactLabel" title="Re-encode videos above threshold using ffmpeg">
+              <input id="checkCompactVideos" type="checkbox">
+              <span>Compact videos during sync (smaller archive)</span>
+            </label>
+            <div class="adv-row">
+              <label class="field-label" for="inputCompactMinMb">Min video size</label>
+              <input id="inputCompactMinMb" class="input input-num mono" type="number" min="1" step="1" value="5">
+              <span class="unit mono">MB</span>
+              <button id="btnCleanupTemp" class="btn btn-ghost btn-sm" style="margin-left:auto" title="Delete transient decrypted msgstore.db">Clean Temp DB</button>
+            </div>
+            <input id="inputLocalMediaDir" class="input mono full-width" type="text" placeholder="Optional local WhatsApp folder (default: pull via ADB)" autocomplete="off" spellcheck="false">
+          </div>
+        </details>
+      </div>
+    </div>
+
+    <div class="sync-main">
+      <div class="panel-header">
+        <div class="panel-title">
+          <span>Select a chat to archive</span>
+          <span id="syncChatCount" class="mono muted">0 chats</span>
+        </div>
+        <div class="panel-controls">
+          <input id="syncChatFilter" class="input input-sm" type="search" placeholder="Search by phone, name, or JID...">
+          <button id="btnSyncAudit" class="btn btn-ghost">Audit Missing Media</button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th class="col-check"><input id="checkAllChats" type="checkbox" aria-label="Select all chats"></th>
+              <th>Chat / Alias</th>
+              <th>JID / Phone</th>
+              <th class="num">Messages</th>
+              <th>Date Range</th>
+              <th class="num">Media</th>
+              <th class="col-action">Action</th>
+            </tr>
+          </thead>
+          <tbody id="syncChatRows">
+            <tr class="empty-row">
+              <td colspan="7">Complete Step 1 (Pull from Phone) and Step 2 (Unlock Backup) above to view your WhatsApp conversations.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div id="syncAuditSection" class="audit-section hidden">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span>Missing Media Audit</span>
+            <span id="syncAuditCount" class="mono muted">0 missing</span>
+          </div>
+          <button id="btnCloseSyncAudit" class="btn btn-ghost">Hide</button>
+        </div>
+        <div class="table-wrap audit-table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Timestamp</th>
+                <th>Chat</th>
+                <th>Type</th>
+                <th>Caption</th>
+                <th>Expected Path</th>
+              </tr>
+            </thead>
+            <tbody id="syncAuditRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="log-drawer collapsed" id="logDrawer">
+      <div class="log-drawer-header" id="logDrawerToggle">
+        <div class="log-header-left">
+          <span class="mono">Status</span>
+          <span id="jobProgressLabel" class="mono muted">Idle</span>
+        </div>
+        <div class="progress-track">
+          <div id="jobProgressBar" class="progress-fill" style="width: 0%"></div>
+        </div>
+        <button id="btnOpenSyncedArchive" class="btn btn-primary btn-sm hidden">Open in Reader</button>
+        <button id="btnToggleLog" class="btn btn-ghost btn-sm">Log</button>
+      </div>
+      <pre id="logOutput" class="log-output mono"></pre>
+    </div>
+  </section>
+
+  <!-- WHATSAPP WEB DARK MODE ARCHIVE READER -->
+  <section id="readerView" class="workspace-view wa-app hidden">
+    <div class="wa-shell">
+      <!-- Left Sidebar (Chats) -->
+      <aside class="wa-sidebar">
+        <div class="wa-sidebar-header">
+          <div class="wa-archive-summary">
+            <span id="readerArchiveName" class="wa-archive-name">No archive open</span>
+            <span id="readerArchiveSize" class="wa-sub mono"></span>
+          </div>
+          <div class="wa-header-icons">
+            <button id="btnExportStatic" class="wa-icon-btn" title="Export Portable USB Folder">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/>
+              </svg>
+            </button>
+            <button id="btnCompactArchive" class="wa-icon-btn" title="Compact Videos / Photos (Reduce Archive Size)">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="wa-sidebar-search">
+          <div class="wa-search-field">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+            </svg>
+            <input id="readerChatFilter" type="search" placeholder="Search chats or messages...">
+          </div>
+        </div>
+
+        <div id="readerChatList" class="wa-chat-list">
+          <div class="wa-empty-note">Open a .waarchive file from the top bar to browse archived chats.</div>
+        </div>
+        <div id="sidebarMsgResults" class="wa-sidebar-msg-results hidden"></div>
+      </aside>
+
+      <!-- Center Chat Window -->
+      <main class="wa-chat-pane">
+        <div class="wa-chat-header">
+          <div class="wa-chat-header-left">
+            <button id="btnToggleSidebar" class="wa-icon-btn" title="Show or hide chat list sidebar">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
+                <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>
+              </svg>
+            </button>
+            <div id="waChatHeaderIdentity" class="wa-chat-identity" title="Click for Contact Info, Media, Links and Docs">
+              <div id="readerChatAvatar" class="wa-avatar">?</div>
+              <div class="wa-chat-title-wrap">
+                <div id="readerChatTitle" class="wa-chat-title">Select a chat</div>
+                <div id="readerChatSub" class="wa-chat-sub"></div>
+              </div>
+            </div>
+          </div>
+          <div class="wa-header-icons">
+            <button id="btnSwapPerspective" class="wa-icon-btn" title="Switch perspective (view chat as the other person)">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9">
+                <path d="M7 16 3 12l4-4M3 12h13M17 8l4 4-4 4M21 12H8"/>
+              </svg>
+            </button>
+            <button id="btnOpenStarred" class="wa-icon-btn" title="Starred messages">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.9">
+                <path d="m12 3 2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9L12 3z"/>
+              </svg>
+            </button>
+            <button id="btnToggleSearchDrawer" class="wa-icon-btn" title="Search messages (Ctrl+F)">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+              </svg>
+            </button>
+            <button id="btnToggleInfoDrawer" class="wa-icon-btn" title="Contact info, Media, Docs & Links">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="12" cy="12" r="9"/><path d="M12 10v6m0-9h.01"/>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="wa-chat-canvas">
+          <div id="timelineMessages" class="wa-timeline">
+            <div class="wa-welcome-center">
+              <div class="wa-welcome-title">wa-vault Offline Reader</div>
+              <div class="wa-welcome-sub">Select a chat on the left to read messages, play voice notes, browse media, or export a portable USB folder.</div>
+            </div>
+          </div>
+
+          <button id="btnScrollBottom" class="wa-scroll-bottom hidden" title="Jump to latest messages">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="m6 9 6 6 6-6"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="wa-bottom-bar">
+          <div class="wa-bottom-left">
+            <button id="btnJumpFirst" class="wa-dock-btn" title="Jump to the very first message">First</button>
+            <button id="btnJumpLatest" class="wa-dock-btn" title="Jump to the newest message">Latest</button>
+            <button id="btnJumpRandom" class="wa-dock-btn" title="Jump to a random day in this chat">Random</button>
+            <div class="wa-month-anchor">
+              <button id="btnOpenMonths" class="wa-dock-btn wa-month-trigger" title="Jump to a month in this chat">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9">
+                  <rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 10h18M9 10v11M15 10v11"/>
+                </svg>
+                <span id="monthTriggerLabel">Months</span>
+              </button>
+              <div id="waMonthPopover" class="wa-month-popover hidden" role="dialog" aria-label="Jump to month">
+                <div class="wa-month-pop-header">
+                  <strong>Jump to month</strong>
+                  <span id="monthPopCount" class="wa-sub mono"></span>
+                </div>
+                <div id="waMonthList" class="wa-month-groups"></div>
+              </div>
+            </div>
+          </div>
+          <div class="wa-bottom-right">
+            <div class="wa-cal-anchor">
+              <button id="btnOpenCalendar" class="wa-dock-btn wa-cal-trigger" title="Pick a date within this chat">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9">
+                  <rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>
+                </svg>
+                <span id="calTriggerLabel">Calendar</span>
+              </button>
+              <div id="waCalendarPopover" class="wa-cal-popover hidden" role="dialog" aria-label="Jump to date">
+                <div class="wa-cal-header">
+                  <button id="btnCalPrev" class="wa-icon-btn-sm" title="Previous month">
+                    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 3 5 8l5 5"/></svg>
+                  </button>
+                  <div class="wa-cal-selects">
+                    <select id="calMonthSelect" class="wa-select-sm" aria-label="Month"></select>
+                    <select id="calYearSelect" class="wa-select-sm mono" aria-label="Year"></select>
+                  </div>
+                  <button id="btnCalNext" class="wa-icon-btn-sm" title="Next month">
+                    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 3 5 5-5 5"/></svg>
+                  </button>
+                </div>
+                <div class="wa-cal-weekdays">
+                  <span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span><span>Su</span>
+                </div>
+                <div id="waCalGrid" class="wa-cal-grid"></div>
+                <div class="wa-cal-footer">
+                  <button id="btnCalFirst" class="wa-cal-foot-btn mono">First</button>
+                  <span id="calRangeText" class="wa-sub mono"></span>
+                  <button id="btnCalLast" class="wa-cal-foot-btn mono">Last</button>
+                </div>
+              </div>
+            </div>
+            <button id="btnDockSearch" class="wa-dock-btn wa-dock-accent" title="Open advanced message search (Ctrl+F)">Search</button>
+          </div>
+        </div>
+      </main>
+
+      <!-- Right Drawer: Search Messages -->
+      <aside id="searchDrawer" class="wa-right-drawer hidden">
+        <div class="wa-drawer-header">
+          <button id="btnCloseSearchDrawer" class="wa-icon-btn" title="Close search">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+          <span>Search messages</span>
+        </div>
+
+        <div class="wa-search-panel-controls">
+          <div class="wa-search-row">
+            <div class="wa-search-field">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+              </svg>
+              <input id="inputSearch" type="search" placeholder="Search messages...">
+            </div>
+            <button id="btnToggleSearchDates" class="wa-icon-btn" title="Filter by date range">
+              <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>
+              </svg>
+            </button>
+          </div>
+
+          <div id="searchDateFilters" class="wa-search-dates hidden">
+            <input id="searchDateFrom" class="wa-date-input mono" type="date" title="From date">
+            <span class="wa-sub">to</span>
+            <input id="searchDateTo" class="wa-date-input mono" type="date" title="To date">
+          </div>
+
+          <div class="wa-filter-chips" id="searchTypeChips">
+            <button class="wa-chip active" data-stype="">All</button>
+            <button class="wa-chip" data-stype="starred">Starred</button>
+            <button class="wa-chip" data-stype="image">Photos</button>
+            <button class="wa-chip" data-stype="video">Videos</button>
+            <button class="wa-chip" data-stype="audio">Voice</button>
+            <button class="wa-chip" data-stype="document">Docs</button>
+            <button class="wa-chip" data-stype="link">Links</button>
+          </div>
+
+          <div class="wa-search-subrow">
+            <select id="searchSenderFilter" class="wa-select-sm" aria-label="Filter by sender">
+              <option value="">Any sender</option>
+              <option value="me">Sent by you</option>
+              <option value="them">Received</option>
+            </select>
+            <select id="searchSortFilter" class="wa-select-sm" aria-label="Sort order">
+              <option value="desc">Newest first</option>
+              <option value="asc">Oldest first</option>
+            </select>
+            <span id="searchResultsMeta" class="wa-sub mono">Type or filter</span>
+            <div class="wa-nav-arrows">
+              <button id="btnSearchPrev" class="wa-icon-btn-sm" title="Previous match" disabled>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 10 4-4 4 4"/></svg>
+              </button>
+              <button id="btnSearchNext" class="wa-icon-btn-sm" title="Next match" disabled>
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 6 4 4 4-4"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="searchResultsList" class="wa-search-results"></div>
+      </aside>
+
+      <!-- Right Drawer: Contact Info & Media, Docs, Links -->
+      <aside id="infoDrawer" class="wa-right-drawer hidden">
+        <div class="wa-drawer-header">
+          <button id="btnCloseInfoDrawer" class="wa-icon-btn" title="Close info">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 6 6 18M6 6l12 12"/>
+            </svg>
+          </button>
+          <span>Contact info</span>
+        </div>
+
+        <div class="wa-info-scroll">
+          <div class="wa-info-profile">
+            <div id="infoAvatar" class="wa-avatar wa-avatar-lg">?</div>
+            <div id="infoTitle" class="wa-info-name">-</div>
+            <div id="infoPhone" class="wa-sub mono"></div>
+          </div>
+
+          <div class="wa-info-card wa-info-overview-card">
+            <div class="wa-info-tabs" role="tablist">
+              <button class="wa-info-tab active" role="tab" aria-selected="true" data-overview-tab="stats">Chat statistics</button>
+              <button class="wa-info-tab" role="tab" aria-selected="false" data-overview-tab="aliases">Contact aliases</button>
+            </div>
+            <div id="infoOverviewStats" class="wa-info-overview-pane">
+              <div id="infoStatsGrid" class="wa-stats-grid"></div>
+            </div>
+            <div id="infoOverviewAliases" class="wa-info-overview-pane hidden">
+              <div id="contactEditorList" class="wa-contact-editor"></div>
+            </div>
+          </div>
+
+          <div class="wa-info-card wa-info-actions">
+            <button id="btnInfoExport" class="wa-action-btn">Export Portable USB Folder</button>
+            <button id="btnInfoCompact" class="wa-action-btn">Compact Archive (Videos &amp; Photos)</button>
+          </div>
+
+          <div class="wa-info-card wa-info-media-card">
+            <div class="wa-info-tabs">
+              <button class="wa-info-tab active" data-info-tab="media">Media</button>
+              <button class="wa-info-tab" data-info-tab="starred">Starred</button>
+              <button class="wa-info-tab" data-info-tab="docs">Docs</button>
+              <button class="wa-info-tab" data-info-tab="links">Links</button>
+              <button class="wa-info-tab" data-info-tab="audit">Missing</button>
+            </div>
+            <div id="infoTabBody" class="wa-info-tab-body"></div>
+          </div>
+        </div>
+      </aside>
+    </div>
+  </section>
+
+  <!-- MODAL: OPEN ARCHIVE / EXPORT / COMPACT -->
+  <div id="modalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-box">
+      <div class="modal-header">
+        <strong id="modalTitle">Dialog</strong>
+        <button id="btnModalClose" class="wa-icon-btn-sm" aria-label="Close dialog" title="Close">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <label id="modalLabel" class="field-label" for="modalInput"></label>
+        <input id="modalInput" class="input mono" type="text" autocomplete="off" spellcheck="false">
+        <label id="modalCheckboxWrap" class="checkbox-label hidden">
+          <input id="modalCheckbox" type="checkbox">
+          <span id="modalCheckboxLabel"></span>
+        </label>
+        <label id="modalCheckbox2Wrap" class="checkbox-label hidden">
+          <input id="modalCheckbox2" type="checkbox">
+          <span id="modalCheckbox2Label"></span>
+        </label>
+        <p id="modalError" class="modal-error hidden"></p>
+        <p id="modalHint" class="modal-hint muted"></p>
+      </div>
+      <div class="modal-footer">
+        <button id="btnModalCancel" class="btn btn-ghost">Cancel</button>
+        <button id="btnModalConfirm" class="btn btn-primary">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- PORTABLE USB EXPORT MODAL -->
+  <div id="exportModalOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <strong>Export Portable USB Archive</strong>
+        <button id="btnExportModalClose" class="wa-icon-btn-sm" aria-label="Close export dialog" title="Close">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label" for="exportOutputInput">Output folder path</label>
+        <input id="exportOutputInput" class="input mono" type="text" autocomplete="off" spellcheck="false" placeholder="E:\My-WhatsApp-Archive">
+
+        <label class="field-label" style="margin-top:4px;">Media storage format</label>
+        <div class="export-radio-group">
+          <label class="export-radio-option">
+            <input type="radio" name="exportMode" value="packed" checked>
+            <div>
+              <div class="export-radio-title">Packed Single File (<code>media/archive.pack</code>) — Recommended for USB</div>
+              <div class="export-radio-desc">Writes all messages &amp; media into one fast file (~3–5 min USB copy). Supports 1-click selective media extraction anytime.</div>
+            </div>
+          </label>
+          <label class="export-radio-option">
+            <input type="radio" name="exportMode" value="folder">
+            <div>
+              <div class="export-radio-title">Classic Media Folder (<code>media/*</code>)</div>
+              <div class="export-radio-desc">Writes each photo, video, and voice note as an individual file inside <code>media/</code>.</div>
+            </div>
+          </label>
+        </div>
+
+        <label class="field-label">Launchers (works with both formats)</label>
+        <label class="checkbox-label">
+          <input id="exportIncludeHtml" type="checkbox" checked>
+          <span>Create HTML viewer (<code>index.html</code> — works offline on Windows, Mac &amp; Linux)</span>
+        </label>
+        <label class="checkbox-label">
+          <input id="exportIncludeExe" type="checkbox" checked>
+          <span id="exportIncludeExeLabel">Create Windows EXE launcher (<code>Open-Chat.exe</code> — 1-click open + auto-saves <code>media/favorites.json</code> + 1-click unpack)</span>
+        </label>
+        <p id="exportModalError" class="modal-error hidden"></p>
+        <p class="modal-hint muted">Starred favorites are stored in <code>media/favorites.json</code> so both <code>Open-Chat.exe</code> and <code>index.html</code> stay completely compatible.</p>
+      </div>
+      <div class="modal-footer">
+        <button id="btnExportModalCancel" class="btn btn-ghost">Cancel</button>
+        <button id="btnExportModalConfirm" class="btn btn-primary">Start Export</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WHATSAPP FULL-SCREEN MEDIA LIGHTBOX -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <div class="lightbox-bar">
+      <div class="lightbox-sender">
+        <strong id="lightboxTitle"></strong>
+        <span id="lightboxMeta" class="mono muted"></span>
+      </div>
+      <div class="lightbox-actions">
+        <button id="btnLightboxJump" class="btn btn-sm">Go to message</button>
+        <a id="lightboxDownload" class="btn btn-sm" download>Download</a>
+        <button id="btnLightboxClose" class="btn btn-sm">Close</button>
+      </div>
+    </div>
+    <div class="lightbox-stage">
+      <button id="btnLightboxPrev" class="lightbox-nav lightbox-prev" title="Previous (Left arrow)">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 18-6-6 6-6"/></svg>
+      </button>
+      <img id="lightboxImg" alt="">
+      <button id="btnLightboxNext" class="lightbox-nav lightbox-next" title="Next (Right arrow)">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+      </button>
+    </div>
+    <div id="lightboxCaption" class="lightbox-caption hidden"></div>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

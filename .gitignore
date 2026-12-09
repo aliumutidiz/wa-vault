@@ -1,0 +1,41 @@
+# Runtime workspace and sensitive user data
+workspace/
+*.waarchive
+*.waarchive-wal
+*.waarchive-shm
+*.waarchive-journal
+*.crypt14
+*.crypt15
+*.pack
+*.pack.tmp
+Open-Chat.exe
+favorites.json
+messages.json
+messages.js
+msgstore.db*
+wa.db*
+*.key
+
+# Python environments and build artifacts
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment and secrets
+.env
+.env.*
+
+# Editors and OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
