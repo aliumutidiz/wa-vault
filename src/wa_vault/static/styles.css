@@ -2022,6 +2022,15 @@ select { max-width: 220px; }
   display: block;
 }
 
+.wa-media-tile img {
+  transition: opacity 0.14s ease;
+}
+
+.wa-media-tile img:not([src]),
+.wa-media-tile img.media-loading {
+  opacity: 0;
+}
+
 .wa-media-play-icon {
   position: absolute;
   width: 30px;

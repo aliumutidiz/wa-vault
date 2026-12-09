@@ -987,7 +987,7 @@ PORTABLE_VIEWER_JS = r"""(async function () {
   let packFile = null;
   let mediaIndex = {};
   const blobUrlCache = new Map();
-  const MAX_BLOB_URLS = 220;
+  const MAX_BLOB_URLS = 800;
   const chatCache = new Map();
 
   const byChat = new Map();
@@ -1045,9 +1045,10 @@ PORTABLE_VIEWER_JS = r"""(async function () {
       blobUrlCache.set(sha, u);
       if (blobUrlCache.size > MAX_BLOB_URLS) {
         const protectedUrls = collectActiveBlobUrls();
+        protectedUrls.add(u);
         for (const [k, url] of blobUrlCache.entries()) {
           if (blobUrlCache.size <= MAX_BLOB_URLS) break;
-          if (protectedUrls.has(url)) continue;
+          if (k === sha || protectedUrls.has(url)) continue;
           URL.revokeObjectURL(url);
           blobUrlCache.delete(k);
         }
@@ -2099,27 +2100,55 @@ PORTABLE_VIEWER_JS = r"""(async function () {
         infoMediaObserver = new IntersectionObserver((entries) => {
           for (const entry of entries) {
             if (!entry.isIntersecting) continue;
-            const vid = entry.target;
-            if (!vid.src && vid.dataset.src) {
-              const u = vid.dataset.src;
-              const isBlob = u.startsWith("blob:");
-              vid.src = isBlob ? u : u + "#t=0.1";
-              if (isBlob) {
-                vid.addEventListener("loadedmetadata", () => { try { if (vid.duration > 0.2) vid.currentTime = 0.1; } catch {} }, { once: true });
+            const el = entry.target;
+            if (!el.getAttribute("src") && (el.dataset.sha || el.dataset.file)) {
+              const u = mediaSrc(el.dataset.sha || "", el.dataset.file || "");
+              if (u) {
+                if (el.tagName === "VIDEO") {
+                  const isBlob = u.startsWith("blob:");
+                  el.src = isBlob ? u : u + "#t=0.1";
+                  if (isBlob) {
+                    el.addEventListener("loadedmetadata", () => { try { if (el.duration > 0.2) el.currentTime = 0.1; } catch {} }, { once: true });
+                  }
+                } else {
+                  el.src = u;
+                }
               }
             }
-            infoMediaObserver.unobserve(vid);
+            infoMediaObserver.unobserve(el);
           }
-        }, { rootMargin: "160px" });
+        }, { root: infoScroll || null, rootMargin: "400px 0px" });
       }
       const nextSlice = allItems.slice(infoMediaRendered, infoLimit);
       const frag = document.createDocumentFragment();
       for (const m of nextSlice) {
         const tile = document.createElement("div"); tile.className = "wa-media-tile";
         const isImg = (m.media_mime_type || "").startsWith("image/") || m.message_type === "image";
-        const u = mediaSrc(m.media_sha256, m.media_file);
         if (isImg) {
-          const img = document.createElement("img"); img.src = u; img.loading = "lazy"; img.decoding = "async";
+          const img = document.createElement("img");
+          img.className = "media-loading";
+          img.decoding = "async";
+          img.onload = () => img.classList.remove("media-loading");
+          let retries = 0;
+          img.onerror = () => {
+            if (retries < 2) {
+              retries += 1;
+              if (runtimeMode === "file-packed" && m.media_sha256) blobUrlCache.delete(m.media_sha256);
+              setTimeout(() => {
+                const fresh = mediaSrc(m.media_sha256, m.media_file);
+                if (fresh) img.src = fresh.startsWith("blob:") ? fresh : `${fresh}${fresh.includes("?") ? "&" : "?"}_r=${retries}`;
+              }, retries * 400);
+            } else {
+              img.classList.remove("media-loading");
+            }
+          };
+          if (infoMediaObserver) {
+            if (m.media_sha256) img.dataset.sha = m.media_sha256;
+            if (m.media_file) img.dataset.file = m.media_file;
+            infoMediaObserver.observe(img);
+          } else {
+            img.src = mediaSrc(m.media_sha256, m.media_file);
+          }
           tile.appendChild(img);
           tile.onclick = () => {
             const fullImages = buildChatImageList(currentMessages());
@@ -2129,9 +2158,11 @@ PORTABLE_VIEWER_JS = r"""(async function () {
           const vid = document.createElement("video");
           vid.preload = "metadata"; vid.muted = true; vid.playsInline = true;
           if (infoMediaObserver) {
-            vid.dataset.src = u;
+            if (m.media_sha256) vid.dataset.sha = m.media_sha256;
+            if (m.media_file) vid.dataset.file = m.media_file;
             infoMediaObserver.observe(vid);
           } else {
+            const u = mediaSrc(m.media_sha256, m.media_file);
             const isBlob = u.startsWith("blob:");
             vid.src = isBlob ? u : u + "#t=0.1";
           }

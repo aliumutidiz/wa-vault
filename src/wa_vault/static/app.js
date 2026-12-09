@@ -1974,14 +1974,14 @@ async function loadInfoTab(tab, append = false) {
           (entries) => {
             for (const entry of entries) {
               if (!entry.isIntersecting) continue;
-              const vid = entry.target;
-              if (!vid.src && vid.dataset.src) {
-                vid.src = vid.dataset.src;
+              const el = entry.target;
+              if (!el.getAttribute("src") && el.dataset.src) {
+                el.src = el.dataset.src;
               }
-              infoVideoObserver.unobserve(vid);
+              infoVideoObserver.unobserve(el);
             }
           },
-          { root: infoScroll || null, rootMargin: "200px 0px" }
+          { root: infoScroll || null, rootMargin: "400px 0px" }
         );
       }
 
@@ -2003,9 +2003,27 @@ async function loadInfoTab(tab, append = false) {
         tile.className = "wa-media-tile";
         if (isImg) {
           const img = document.createElement("img");
-          img.src = blobUrl(it.sha256);
-          img.loading = "lazy";
+          const imgUrl = blobUrl(it.sha256);
+          img.className = "media-loading";
           img.decoding = "async";
+          img.onload = () => img.classList.remove("media-loading");
+          let retries = 0;
+          img.onerror = () => {
+            if (retries < 2) {
+              retries += 1;
+              setTimeout(() => {
+                img.src = `${imgUrl}&_r=${retries}`;
+              }, retries * 400);
+            } else {
+              img.classList.remove("media-loading");
+            }
+          };
+          if (infoVideoObserver) {
+            img.dataset.src = imgUrl;
+            infoVideoObserver.observe(img);
+          } else {
+            img.src = imgUrl;
+          }
           tile.appendChild(img);
           const msgId = it.message_id;
           tile.onclick = () => {
@@ -2039,6 +2057,7 @@ async function loadInfoTab(tab, append = false) {
       }
       grid.appendChild(frag);
       state.infoOffset += data.items.length;
+      if (!data.items.length) state.infoOffset = state.infoTotal;
       renderLoadMore();
     } else if (tab === "starred") {
       const data = await apiJson(`/api/archive/starred?${baseParams}`);
